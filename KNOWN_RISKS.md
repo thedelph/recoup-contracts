@@ -173,8 +173,30 @@ bounty and the bounded, in-place re-strike mechanism remove the old unbounded li
 they do not remove transaction ordering. A lender can compete with the liquidator immediately after
 the NAV update that makes the position eligible.
 
-The remaining window is bounded to transaction ordering, not eliminated. Closing it would require a
-different expected-recovery oracle or a change to the immediate-liquidation rule.
+That window is bounded to transaction ordering only while the oracle follows the bonds' value. A
+position becomes eligible when the accepted NAV says so. If the bonds' real value falls and no lower
+price is accepted, because the keeper posts nothing or a parked post waits for `confirmNav`, the
+window is the whole silence. For that long `liquidate` reverts `PositionHealthy`,
+`refreshImpairment` leaves the mark at zero, and a lender who exits is paid in full, which leaves
+the loss to the lenders who stay. Staleness does not close it: after `NAV_STALENESS` (eight days)
+it gates `borrow` and a debt-bearing `withdrawBonds`, and liquidation continues on the last
+accepted NAV. Measured on this source in a test that is not in this repository: two lenders of
+10,000 USDC each and a 628.750000 USDC loss that the oracle does not see. The lender who left during
+the silence withdrew 10,000.000000, and the one who stayed carried all 628.750000 once the price was
+ratified and nobody bid. With the price posted first, the leaver withdrew 9,685.625000, her half.
+A lower value that is posted and never ratified behaves the same way, which is the far end of "A
+loan can be written at the accepted NAV while a lower value waits for the second key" below.
+
+No outside party can cause this. It needs the bonds' value to fall far enough to make a loan
+loss-making while the keeper, or the keeper and the confirmer, do nothing through the whole fall.
+The most that can be shared wrongly is the principal lent. Live: at block 63,882,779 (2026-11-29
+15:42:11 UTC) the accepted NAV was about 11.3 hours old, nothing was pending and outstanding
+principal was 252.703516 USDC.
+
+Neither window is eliminated. Closing the first would require a different expected-recovery oracle
+or a change to the immediate-liquidation rule. Closing the second would require a rule for exits
+while the feed is silent, and none is built: refusing exits on a stale feed would turn an outage
+into a freeze of exits and would not cover the first eight days.
 
 ### Round 22 F10: delivered-cohort protection is not historical entitlement
 
@@ -990,6 +1012,54 @@ counterpart is "Closing the last position destroys the yield still streaming to 
 the bond-holder side, which this file did not state. Live: applies to every full exit while a stream
 runs. No fix planned: it is the design, and this entry is its disclosure.
 
+### Rotating the harvester strands the handover sweep at the old one, and one order lets the new one run a donated epoch. Low, open, dated 2026-11-29
+
+Moving to a new `EpochHarvester` includes four owner calls: `setHarvester` and `setYieldRecipient`
+on the adapter, `setCustodyAdapter` on the new harvester, and `setEpochHarvester` on
+`CreditManager`. `setYieldRecipient` first claims the farm's pending USDC to the outgoing
+recipient, which is the old harvester. Once the manager names the new one, the old `harvest`
+reverts `NotEpochHarvester`, so that USDC sits at the old harvester and nothing moves it. It is
+not lost: pointing `setEpochHarvester` back at the old harvester, calling its `harvest` and
+pointing forward again runs it as an ordinary epoch. Measured on a fork of Base mainnet at block
+63,884,187, with a single owner standing in for the timelock: 2.745337 USDC stranded by the
+rotation, 0 after the recovery. A balance whose borrower share is under `MIN_EPOCH_YIELD`
+(1.818182 USDC gross at the present split) needs a top-up first, which anyone can send.
+
+Two more effects follow from the order of those calls. If the new harvester's `setCustodyAdapter`,
+which seeds `lastCorroboratedYield` from `farmYieldDeliveredToHarvester`, runs before
+`setYieldRecipient` while the adapter still names the old harvester, the handover sweep raises the
+counter after the seed. The new harvester then holds corroboration for USDC it never received and
+runs one epoch funded by a stranger's donation; the mark catches up and the next donation is
+declined. The comment in `harvest` says the handover settle corroborates nothing, and in that
+order it does. With the adapter's `setHarvester` first there is no such gap. Separately,
+`harvest` is permissionless and accepted epochs are `MIN_EPOCH_GAP` (five days) apart, so a
+stranger's accepted harvest shortly before a scheduled batch that includes `harvest` makes that
+call revert `EpochGapNotElapsed` and delays the batch by up to five days. All of it was measured
+on this source in tests that are not in this repository.
+
+Every leg needs an owner rotation, which on Base mainnet is the timelock and its 48-hour delay, and
+none is scheduled. Live, read between blocks 63,882,550 and 63,882,830 (2026-11-29): the harvester
+holds 0 USDC and the farm's pending share for the adapter is 2.743424 USDC. Fix not built. The
+order that avoids all three is an operating procedure: a final `harvest` before the batch where
+the gap allows, the adapter's `setHarvester` before its `setYieldRecipient`, the new
+harvester's `setCustodyAdapter` after both, and the repoint above for anything left behind. A
+per-harvester counter or a carry-over function was not built or measured.
+
+### The borrower yield stream has no ceiling on its duration. Low, documentation, open, dated 2026-11-29
+
+`MAX_YIELD_STREAM_DURATION` (30 days) bounds the lender pool's stream and not the borrower one.
+`CreditManager.distributeYield` rates an epoch over at least the time since the last one and
+never shortens a stream that is running. Measured on this source in a test that is not in this
+repository: after 120 days with no accepted epoch, a small epoch streams over 120 days, and an
+epoch five days later is rated over the 115 days left. The stream's end never moves later, the
+ordinary `YIELD_STREAM_DURATION` rating returns once it has passed, and nothing is lost. What
+changes is how slowly that yield reaches borrowers' debt, and a holder who withdraws every bond
+during it gives up more, as the entry above describes. It needs more than 30 days with no accepted
+epoch while `harvest` is permissionless. A 30-day clamp on this leg was measured on a copy of
+this source: 17 more bytes of `CreditManager` runtime, on the margin that binds, and it reopens
+the just-in-time capture the accrual window exists to prevent, so it is not taken. No fix planned:
+it is the design, and this entry is its disclosure.
+
 ### Credits
 
 Reporters through the bug bounty, by the name each chose, or by GitHub username where no name was
@@ -1018,6 +1088,9 @@ listed where its reporter asked to be.
 | The auction's manager door probes `yieldAccruedOn` with zero arguments | Yudiasher | |
 | A live auction whose lot was emptied quotes a price of zero | AirdropGlobe | |
 | A bond holder who withdraws while a yield stream runs gives up the rest of that stream | viseweb3 | |
+| Round 17: the window while no lower price is accepted | Fdxyz | |
+| Rotating the harvester strands the handover sweep at the old one, and one order lets the new one run a donated epoch | z121245017-ai | |
+| The borrower yield stream has no ceiling on its duration | z121245017-ai | |
 
 ## Open findings from internal review round 45, at the audit commit
 
