@@ -667,8 +667,15 @@ trim at the trough. Untrimmed, her floor of 13,500 leaves the manager 200 to len
 6,500.000002 at once. Trimmed, her floor is 6,071.428572, 6,514.285714 is lent, and she
 draws 6,071.428571 at once while 428.571430 stays escrowed at its full worth until cash comes back:
 1 wei less in total, and later. The untrimmed column is the #64 shape itself, about 6,300 of
-lending held back by a floor 7,000 above her worth. Clearing the mark on a taken trim would stop
-the re-trim, at +16 bytes of `LenderPool` runtime measured on a copy, and was not taken: after a
+lending held back by a floor 7,000 above her worth. The 1 wei holds while the loan book performs.
+If the cash a trim released is lent and the loan defaults before she draws the rest, what is left in her request carries that loss like any other
+lender's shares. Measured on this source in a test that is not in this repository, with the whole
+loan book written off after her draw: she recovers 12,571.428571 trimmed against 13,000.000002
+untrimmed, while the two dormant lenders lose more than she does (1,894.486213 and 3,991.228069),
+because the untrimmed floor is the #64 over-reservation that kept 6,314.285714 from being lent at
+all. Her own service of one share-wei at the same moment gives the same figures to the wei, and
+the trim in that measurement is her first, so the mark-clearing below would not change it.
+Clearing the mark on a taken trim would stop the re-trim, at +16 bytes of `LenderPool` runtime measured on a copy, and was not taken: after a
 loss that lands once the first trim is taken, on a request nobody services again, the floor would
 stay above its worth until her own next service, her completion or her cancel. Measured on a copy
 with the mark cleared, the same later loss leaves the floor 428.571429 above its worth, the second
@@ -1060,6 +1067,25 @@ this source: 17 more bytes of `CreditManager` runtime, on the margin that binds,
 the just-in-time capture the accrual window exists to prevent, so it is not taken. No fix planned:
 it is the design, and this entry is its disclosure.
 
+### An outsider's mint to the adapter delays an epoch. Low, open, dated 2026-12-02
+
+DexFi's `mint` stakes the new bonds with the farm's `depositForAccount(receiver, n)`, and that
+deposit pays the receiver's pending farm USDC. With the adapter as `receiver`, the USDC arrives
+outside the windows that count `farmYieldDeliveredToHarvester`, so the next `harvest` is declined
+`EpochDeclinedUncorroborated`. Nothing is lost: the USDC waits in the harvester and runs in the
+next epoch once one more USDC of measured farm yield has arrived. Measured on a fork of Base
+mainnet at block 65,160,080, in tests that are not in this repository: a 2.906911 USDC epoch was
+declined, then paid out 19 hours later as a 3.371622 USDC epoch, and a mint before each of
+eighteen four-hourly harvest attempts over three days held 4.830871 USDC back until the mints
+stopped. Each delay costs the sender one bond, which stays staked under the adapter, credited to
+nobody, and earns for the protocol; the adapter's stake then exceeds `totalBondCount`, so
+`CollateralVault.setCustodyAdapter` refuses a bare repoint even with an empty ledger, and the
+owner's `emergencyUnstake` clears it. After `poolEndTime` no more farm yield arrives, so the
+release then needs the owner to repoint the harvester for one epoch. It needs a mint payload
+signed by DexFi naming the adapter as receiver. The farm's `claimFor`, callable only by a claimer
+DexFi's owner approves, has the same effect; the only claimer set on Base mainnet, DexFi's
+auto-compounder, does not reach the adapter. Fix not built.
+
 ### Credits
 
 Reporters through the bug bounty, by the name each chose, or by GitHub username where no name was
@@ -1091,6 +1117,8 @@ listed where its reporter asked to be.
 | Round 17: the window while no lower price is accepted | Fdxyz | |
 | Rotating the harvester strands the handover sweep at the old one, and one order lets the new one run a donated epoch | z121245017-ai | |
 | The borrower yield stream has no ceiling on its duration | z121245017-ai | |
+| An outsider's mint to the adapter delays an epoch | startebessa12000-blip | |
+| A trimmed request after a later default (the #64 entry) | museaitwit-max | |
 
 ## Open findings from internal review round 45, at the audit commit
 
