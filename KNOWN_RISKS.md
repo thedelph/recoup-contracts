@@ -1086,6 +1086,38 @@ signed by DexFi naming the adapter as receiver. The farm's `claimFor`, callable 
 DexFi's owner approves, has the same effect; the only claimer set on Base mainnet, DexFi's
 auto-compounder, does not reach the adapter. Fix not built.
 
+### A borrower who repays a lapsed auction's debt in full is charged no liquidation penalty. Low, by design, dated 2026-12-08
+
+When an auction lapses unfilled, `expireToWorkout` fixes the 5 percent penalty in the workout's
+`penaltyRemaining`. It is charged only out of the surplus of tranches paid through `workoutSettle`,
+once those tranches have cleared the debt. If the borrower's own `repay`, or anyone's `repayFor`,
+clears the debt first, `closeWorkout` closes clean and the penalty is never charged. The NatSpec on
+`penaltyRemaining` states this, and `test_R52A02_pin_aCleanCloseByRepayForChargesNoneOfThePenalty`
+pins it. The lenders lose nothing: the repayment pays the pool the whole debt, as the tranche would,
+and neither the caller nor the insurance fund is debited. What is forgone is the penalty itself,
+which would have gone half to the caller and half to insurance. It is the rule for every cure: a
+borrower who repays during the auction, which then ends by `cancel`, pays no penalty either, so
+waiting for the workout gains the borrower nothing. After the clean close the lot stays under the
+auction, the borrower cannot withdraw it, and it leaves only by the owner's `disposeWorkoutLot`,
+behind the 48-hour timelock. The caller's bounty is still paid at expiry. Measured on this source in
+a test that is not in this repository, on 100 bonds and 628.750000 USDC of debt: 31.437500 fixed at
+expiry; a 2x tranche through `workoutSettle` charged all of it, 15.718750 to the caller and
+15.718750 to insurance; the borrower's own `repay` followed by a stranger's `closeWorkout` closed
+clean with 31.437500 uncharged and the pool repaid 628.750000; the same repayment during the live
+auction, then `cancel`, also charged nothing. Each repeat needs a default, an auction nobody bids on,
+a full repayment and the owner's decision to return the lot, and forgoes at most 5 percent of that loan's debt. No fix
+planned: the penalty is paid only out of a surplus, by design.
+
+### A borrower may bid on their own auction. Not a vulnerability, by design, dated 2026-12-08
+
+`bid` does not refuse the borrower. A borrower who bids pays the same price as any other bidder at
+that moment, and the pool receives the same amount, so any shortfall is set by how far NAV fell,
+not by who wins. The winner keeps the gap between the lot's worth and the price paid, whoever the
+winner is. A `msg.sender` check against the borrower would not change that: the borrower can bid
+from another address, and no on-chain check can tell the two apart. Measured in tests that are not
+in this repository: a self-bid and a third party's fill at the floor price each socialised the same
+amount, and on a fork of Base mainnet at block 65,160,065 the two left the pool identical to the wei in all eight fields read.
+
 ### Credits
 
 Reporters through the bug bounty, by the name each chose, or by GitHub username where no name was
@@ -1119,6 +1151,7 @@ listed where its reporter asked to be.
 | The borrower yield stream has no ceiling on its duration | z121245017-ai | |
 | An outsider's mint to the adapter delays an epoch | startebessa12000-blip | |
 | A trimmed request after a later default (the #64 entry) | museaitwit-max | |
+| A borrower who repays a lapsed auction's debt in full is charged no liquidation penalty | 0xd0ntd0nt | |
 
 ## Open findings from internal review round 45, at the audit commit
 
