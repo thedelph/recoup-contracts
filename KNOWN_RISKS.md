@@ -1118,6 +1118,69 @@ from another address, and no on-chain check can tell the two apart. Measured in 
 in this repository: a self-bid and a third party's fill at the floor price each socialised the same
 amount, and on a fork of Base mainnet at block 65,160,065 the two left the pool identical to the wei in all eight fields read.
 
+### A clean-close booking left on a detached manager is reserved before its cash arrives. Low, open, dated 2026-12-11
+
+After a manager migration, a clean workout close booked on the outgoing manager stays in
+`totalWorkoutYieldOwed`, and its cash stays in that manager's `claimableOf(auction)` until somebody
+calls `claimSurplusFor(auction)` there or the borrower calls `claimWorkoutYield`. Until then the
+auction reserves the booking against cash it does not hold. This has two effects. Another closed
+borrower's `claimWorkoutYield` is paid short or refused `NothingToClaim`. And a forced `closeWorkout`
+on the live manager cannot hand the closing lot's own accrual to the insurance fund before
+`writeDownLoss`, so the funder bears up to that accrual in extra loss, and the accrual reaches the
+insurance fund afterwards. Measured on this source in a test that is not in this repository: with a
+399.999999 booking unpulled on the detached manager and a 299.999999 lot accrual on the live one,
+the forced close wrote down 628.750000, against 328.750001 when the booking had been pulled first,
+and the later sweep moved 299.999999 to insurance. One permissionless call cures it:
+`claimSurplusFor(auction)` on every detached manager that backs a booking, or the earlier
+borrower's own claim, at any time in the window of at least 14 days before a forced close. It needs
+a manager migration, a timelock operation that on Base mainnet also needs the joint approver's
+consent. Live: no auction has ever started on Base mainnet and the live debt refuses any manager
+install, so nothing is booked or detached. Fix not built: pull every detached manager that backs a
+booking before the forced close and both sweeps read the reserve.
+
+### A forced workout close books the borrower none of the lot's yield, however small the residual. Low, open, dated 2026-12-11
+
+`closeWorkout` books the lot's accrual to the borrower only when the residual is exactly zero. With
+any residual left after `WORKOUT_MAX_DURATION`, the forced branch hands the auction's free balance,
+the closing lot's whole accrual included, to the insurance fund before `writeDownLoss`, and books
+the borrower nothing, even when the accrual is far larger than the residual. Measured on this source
+in a test that is not in this repository: with 399.999999 accrued, a 1 wei residual booked the
+borrower 0 and the insurance fund gained 399.999998; repaying that last wei first booked
+399.999999. A stranger cannot force the close inside the 14-day window (`WorkoutStillRunning`), and
+anyone, the borrower included, can repay the last wei and close clean before a forced close lands.
+The money goes to the protocol's insurance fund, not to a third party. Live: no workout is open. Fix
+not built: cap what the forced branch takes at the residual and book the rest to the borrower.
+
+### The vault's wiring setters refuse a call that names the pointer already installed. Low, operational, dated 2026-12-11
+
+`CollateralVault.setCustodyAdapter` and `setCreditManager` refuse a call naming the pointer already
+installed while the adapter is staked or the manager carries debt or accrued yield, and
+`setLiquidationAuction` does while the auction holds live work or a parked lot. Each guard reads the
+outgoing pointer, which a no-op call names as the incoming one too. Nothing moves: the call reverts,
+and a timelock batch containing it reverts as a whole, so the cost is a re-scheduled operation.
+Simulated from the vault's owner on Base mainnet on 2026-12-11: re-setting the current adapter
+reverted `AdapterHasLivePosition(62)`, re-setting the current manager reverted
+`CreditManagerHasDebt`, and re-setting the current auction succeeded, as it had no live work. A
+timelock batch must leave out any vault pointer it does not change. No fix planned in the deployed
+contracts.
+
+### After an emergency unstake, seizures wait for the restake. Low, by design, dated 2026-12-11
+
+After any `emergencyUnstake`, including one aimed at the adapter itself, `seize`, `disposeTo` and
+`withdrawBonds` revert inside the farm until the units are back at the adapter and the owner calls
+`restakeLoose`. An auction can still be opened and can still expire to a workout in that window, but
+no bid settles and no workout lot can be disposed. Nothing is lost while it lasts. The hatch and the
+restake belong in the same timelock batch once the farm is callable again, which leaves no window.
+
+### One account can register every three-character referral code. Low, by design, dated 2026-12-11
+
+`ReferralRegistry` codes are first come, first served, with no fee, no per-account limit and no
+reclaim, so one account can register the whole three-character namespace (36^3 = 46,656 codes) for
+about 2.4 billion gas, tens of dollars on Base. Measured on this source in a test that is not in
+this repository: about 52,000 gas a code. The registry holds no value and a code is paid only for
+binds it attracts, so the cost of such a squat is that later referrers must use codes of four or more
+characters. No three-character code is registered on Base mainnet as of 2026-12-11.
+
 ### Credits
 
 Reporters through the bug bounty, by the name each chose, or by GitHub username where no name was
@@ -1152,6 +1215,11 @@ listed where its reporter asked to be.
 | An outsider's mint to the adapter delays an epoch | startebessa12000-blip | |
 | A trimmed request after a later default (the #64 entry) | museaitwit-max | |
 | A borrower who repays a lapsed auction's debt in full is charged no liquidation penalty | 0xd0ntd0nt | |
+| A clean-close booking left on a detached manager starves a forced close | Alii1960 | |
+| A clean-close booking left on a detached manager shorts another claimant | riawanchanel | |
+| A forced workout close books the borrower none of the lot yield at any residual | nocteaquilaeking | |
+| The vault wiring setters refuse a call naming the installed pointer | nocteaquilaeking | |
+| One account can register every three-character referral code | riawanchanel | |
 
 ## Open findings from internal review round 45, at the audit commit
 
