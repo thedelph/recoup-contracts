@@ -1108,6 +1108,18 @@ auction, then `cancel`, also charged nothing. Each repeat needs a default, an au
 a full repayment and the owner's decision to return the lot, and forgoes at most 5 percent of that loan's debt. No fix
 planned: the penalty is paid only out of a surplus, by design.
 
+The two penalty bases are read at different moments. A fill through `bid` charges 5 percent of the
+debt standing when the bid lands, so a part repayment during the auction shrinks it.
+`penaltyRemaining` is 5 percent of the debt standing when `expireToWorkout` runs, and a part
+repayment after that does not shrink it: a later `workoutSettle` tranche that clears the rest is
+charged the whole figure out of its surplus, never more. Measured on this source in a test that is
+not in this repository, on 100.000000 USDC of debt with 40.000000 repaid by the borrower: 3.000000
+charged when the repayment came before a fill, 5.000000 when it came after expiry and a tranche
+cleared the rest, and nothing when the borrower repaid the remainder too and the workout closed
+clean. A borrower who repays nothing before the tranche is charged the same 5.000000, so the part
+repayment adds nothing to the penalty. The penalty comes only out of what the tranche's payer
+delivers above the debt, so no third party can charge it to the borrower.
+
 ### A borrower may bid on their own auction. Not a vulnerability, by design, dated 2026-12-08
 
 `bid` does not refuse the borrower. A borrower who bids pays the same price as any other bidder at
@@ -1220,6 +1232,7 @@ listed where its reporter asked to be.
 | A forced workout close books the borrower none of the lot yield at any residual | nocteaquilaeking | |
 | The vault wiring setters refuse a call naming the installed pointer | nocteaquilaeking | |
 | One account can register every three-character referral code | riawanchanel | |
+| A part repayment after a lapsed auction does not shrink the workout penalty | nocteaquilaeking | |
 
 ## Open findings from internal review round 45, at the audit commit
 
