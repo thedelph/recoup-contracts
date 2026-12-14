@@ -378,7 +378,9 @@ contract R60S1_H03Probes is Test {
     /// @notice A controller with a live memory receives shares and requests the lot. The
     ///         reconstruction prices the whole request, incoming shares included, as if they had
     ///         been part of the drawn position: the incoming shares' slice is `E * s / S` fresh
-    ///         and less than that here. Not a route to more cash; a route to less.
+    ///         and less than that here, where cash per share is below the price the memory was
+    ///         drawn at. Once cash per share has risen above that price the same reconstruction
+    ///         reads more than a fresh holder, by the signed difference probe 4 measures.
     function test_R60S1_probe05_sharesTransferredInAreRepricedByTheMemory() public {
         _counterCase();
         _deposit(bystander, 5_000e6);
